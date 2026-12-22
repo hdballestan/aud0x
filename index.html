@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aud0x · Prism Currents Audio Reactive</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #060414; color: #cfe9ef; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; }
+  iframe#prism { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; display: block; background: #060414; }
+  #panel {
+    position: fixed; top: 0; right: 0; width: 285px; height: 100%; overflow-y: auto; z-index: 10;
+    background: rgba(6, 10, 20, 0.88); border-left: 1px solid #1a2d3d; padding: 38px 12px 12px; box-sizing: border-box;
+    backdrop-filter: blur(8px);
+    transform: translateX(0); transition: transform .25s;
+  }
+  #panel.hidden { transform: translateX(100%); }
+  #toggle { position: fixed; top: 8px; right: 12px; width: auto; z-index: 11; background: #0c1d24; color: #cfe9ef; border: 1px solid #1a2d3d; padding: 4px 12px; cursor: pointer; }
+  h3 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #6fd0e0; }
+  .row { display: grid; grid-template-columns: 1fr 1.4fr 40px; gap: 6px; align-items: center; margin: 4px 0; }
+  .row input[type=range] { width: 100%; }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; }
+  select, button, input[type=file] { width: 100%; background: #0c1d24; color: #cfe9ef; border: 1px solid #1a2d3d; padding: 5px; box-sizing: border-box; }
+  button { cursor: pointer; }
+  button.on { background: #15495a; border-color: #6fd0e0; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  #status { margin-top: 8px; color: #8cb6c4; font-size: 12px; min-height: 16px; }
+  .meter { display: grid; grid-template-columns: 42px 1fr; gap: 6px; align-items: center; margin: 3px 0; font-size: 11px; color: #8cb6c4; }
+  .meter .bar { height: 6px; background: #0c1d24; border-radius: 3px; overflow: hidden; }
+  .meter .fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2fb8d6, #e84c88, #f7c948); transition: width 40ms linear; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<iframe id="prism" src="prism/index.html"></iframe>
+<button id="toggle">menu</button>
+<div id="panel">
+  <h3>Fuente de audio</h3>
+  <input type="file" id="file" accept="audio/*">
+  <div class="row" style="margin-top:6px">
+    <span>guardadas</span>
+    <select id="savedSongs" style="grid-column: span 2"><option value="">— canciones guardadas —</option></select>
+  </div>
+  <div class="btns">
+    <button id="play">play</button>
+    <button id="pause">pausa</button>
+  </div>
+  <div class="btns">
+    <button id="mic">micrófono</button>
+    <button id="stop">detener</button>
+  </div>
+  <div id="status">Carga una canción y pulsa play para mover la animación.</div>
+
+  <div style="margin-top:8px">
+    <div class="meter"><span>graves</span><div class="bar"><div id="mBass" class="fill"></div></div></div>
+    <div class="meter"><span>medios</span><div class="bar"><div id="mMid" class="fill"></div></div></div>
+    <div class="meter"><span>agudos</span><div class="bar"><div id="mTreb" class="fill"></div></div></div>
+  </div>
+
+  <h3>Escena y estilo</h3>
+  <div class="row"><span>scene</span><select id="scene" style="grid-column: span 2"></select></div>
+  <div class="row"><span id="lookLabel">shape</span><select id="look" style="grid-column: span 2"></select></div>
+  <div class="row"><span>preset</span><select id="preset" style="grid-column: span 2"></select></div>
+  <div class="row"><span>palette</span><select id="palette" style="grid-column: span 2"></select></div>
+  <div class="row"><span>mode</span><select id="mode" style="grid-column: span 2"></select></div>
+
+  <h3>Parámetros</h3>
+  <div id="params"></div>
+
+  <h3>Pantalla</h3>
+  <div class="btns">
+    <button id="fullscreen">pantalla completa</button>
+    <button id="randomize">aleatorio</button>
+  </div>
+  <div class="btns">
+    <button id="save">guardar preset</button>
+    <button id="load">cargar preset</button>
+  </div>
+</div>
+
+<script>
+// ---------- Configuración de controles ----------
+const PARAMS = [
+  ['speed',      'speed',         0, 3, 1.0],
+  ['turbulence', 'turbulence',    0, 2, 0.6],
+  ['smoke',      'smoke',         0, 1, 0.4],
+  ['orb',        'orb size',      0.05, 1, 0.34],
+  ['contrast',   'contrast',      0.2, 2, 1.0],
+  ['general',    'general',       0, 2, 1.0],
+  ['react',      'react',         0, 3, 1.4],
+  ['chaos',      'chaos',         0, 1, 0.25],
+  ['trails',     'trails',        0, 0.98, 0.5],
+  ['heat',       'heat',          0, 2, 0.8],
+  ['decay',      'decay',         0.5, 0.99, 0.9],
+  ['brightness', 'brightness',    0, 2, 1.0],
+  ['inputGain',  'input gain',    0, 4, 1.2],
+];
+
+const SCENES = ['prism', 'plasma', 'orbs', 'tunnel', 'waves'];
+const LOOKS = ['clean', 'glow', 'grain', 'neon'];
+const PALETTES = {
+  aurora:   [[0.05,0.6,0.7],[0.4,0.2,0.9],[0.9,0.4,0.6]],
+  fire:     [[0.1,0.0,0.0],[0.9,0.3,0.0],[1.0,0.9,0.4]],
+  ocean:    [[0.0,0.1,0.3],[0.0,0.5,0.7],[0.7,0.95,1.0]],
+  mono:     [[0.0,0.0,0.0],[0.5,0.5,0.5],[1.0,1.0,1.0]],
+  neon:     [[0.1,0.0,0.3],[1.0,0.0,0.8],[0.0,1.0,0.9]],
+};
+const MODES = ['audio reactive', 'auto', 'mixed'];
+const PRESETS = {
+  'default': {},
+  'calm':    { speed: 0.4, turbulence: 0.2, react: 0.6, trails: 0.7 },
+  'hard':    { speed: 2.0, chaos: 0.7, react: 2.2, contrast: 1.5, heat: 1.4 },
+  'dream':   { smoke: 0.9, trails: 0.9, decay: 0.97, brightness: 1.2 },
+};
+
+// Metadatos enviados por el motor Prism Currents al cargar
+let prismMeta = {
+  presets: ['—', 'Riot', 'Gold run', 'In the thick', 'Green dream', 'Wonder', 'Party', 'Mechanical', 'Noir'],
+  schemes: ['Convive', 'Neon sunset', 'Peach pit', 'Halcyon', 'Hypercolor', 'Living color', 'Night sky', 'Chromatic', 'Deep forest', 'Sunset'],
+  shapes: ['slab', 'sphere', 'torus', 'capsule', 'wave'],
+};
+
+// ---------- Estado ----------
+const state = {
+  scene: 'prism',
+  look: 'slab',
+  palette: 'Convive',
+  mode: 'audio reactive',
+  preset: '—',
+};
+const vals = {};
+for (const [id, , , , v] of PARAMS) vals[id] = v;
+
+const $ = (id) => document.getElementById(id);
+const prismFrame = $('prism');
+
+function sendToPrism(msg) {
+  if (prismFrame && prismFrame.contentWindow) {
+    prismFrame.contentWindow.postMessage(msg, '*');
+  }
+}
+
+function pushPrismParams(extra = {}) {
+  sendToPrism({
+    type: 'params',
+    values: {
+      speed: vals.speed,
+      react: vals.react,
+      size: vals.orb,
+      flowScale: 0.03 + vals.turbulence * 0.08,
+      evolve: 0.01 + vals.turbulence * 0.05,
+      stretch: 0.4 + vals.heat * 1.1,
+      gloss: 0.4 + vals.heat * 0.8,
+      spread: 0.1 + vals.chaos * 1.4,
+      drift: (vals.chaos - 0.2) * 2.0,
+      ...extra,
+    },
+  });
+}
+
+function fillSelect(sel, items, value) {
+  sel.innerHTML = '';
+  for (const it of items) {
+    const o = document.createElement('option');
+    o.value = it;
+    o.textContent = it;
+    sel.appendChild(o);
+  }
+  if (items.includes(value)) sel.value = value;
+  else if (items.length) sel.value = items[0];
+}
+
+function refreshSceneOptions() {
+  const isPrism = state.scene === 'prism';
+  $('lookLabel').textContent = isPrism ? 'shape' : 'look';
+  if (isPrism) {
+    fillSelect($('look'), prismMeta.shapes, state.look);
+    fillSelect($('preset'), ['—', ...prismMeta.presets.filter(p => p !== '—')], state.preset);
+    fillSelect($('palette'), prismMeta.schemes, state.palette);
+  } else {
+    fillSelect($('look'), LOOKS, LOOKS.includes(state.look) ? state.look : 'glow');
+    fillSelect($('preset'), Object.keys(PRESETS), state.preset in PRESETS ? state.preset : 'default');
+    fillSelect($('palette'), Object.keys(PALETTES), state.palette in PALETTES ? state.palette : 'aurora');
+  }
+  state.look = $('look').value;
+  state.preset = $('preset').value;
+  state.palette = $('palette').value;
+}
+
+fillSelect($('scene'), SCENES, state.scene);
+fillSelect($('mode'), MODES, state.mode);
+refreshSceneOptions();
+
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'prism-ready') {
+    prismMeta = {
+      presets: e.data.presets || prismMeta.presets,
+      schemes: e.data.schemes || prismMeta.schemes,
+      shapes: e.data.shapes || prismMeta.shapes,
+    };
+    if (state.scene === 'prism') refreshSceneOptions();
+  }
+});
+
+$('scene').onchange = (e) => {
+  state.scene = e.target.value;
+  refreshSceneOptions();
+  if (state.scene === 'prism') {
+    setTimeout(() => sendToPrism({ type: 'resize' }), 50);
+  }
+};
+$('look').onchange = (e) => {
+  state.look = e.target.value;
+  if (state.scene === 'prism') sendToPrism({ type: 'params', values: { shape: state.look } });
+};
+$('palette').onchange = (e) => {
+  state.palette = e.target.value;
+  if (state.scene === 'prism') sendToPrism({ type: 'params', values: { scheme: state.palette } });
+};
+$('mode').onchange = (e) => { state.mode = e.target.value; };
+$('preset').onchange = (e) => {
+  state.preset = e.target.value;
+  if (state.scene === 'prism') {
+    if (state.preset && state.preset !== '—') {
+      sendToPrism({ type: 'params', values: { preset: state.preset } });
+    }
+  } else {
+    applyPreset(state.preset);
+  }
+};
+
+const paramsDiv = $('params');
+for (const [id, label, min, max, v] of PARAMS) {
+  const row = document.createElement('div'); row.className = 'row';
+  const name = document.createElement('span'); name.textContent = label;
+  const input = document.createElement('input'); input.type = 'range';
+  input.min = min; input.max = max; input.step = (max - min) / 200; input.value = v;
+  const out = document.createElement('output'); out.textContent = Number(v).toFixed(2);
+  input.oninput = () => {
+    vals[id] = parseFloat(input.value);
+    out.textContent = vals[id].toFixed(2);
+    if (state.scene === 'prism') pushPrismParams();
+  };
+  row.append(name, input, out);
+  paramsDiv.appendChild(row);
+  vals[id + '_ui'] = { input, out };
+}
+function syncUI() {
+  for (const [id] of PARAMS) {
+    const ui = vals[id + '_ui'];
+    ui.input.value = vals[id];
+    ui.out.textContent = Number(vals[id]).toFixed(2);
+  }
+}
+function applyPreset(name) {
+  const p = PRESETS[name] || {};
+  for (const [id, , , , v] of PARAMS) vals[id] = (id in p) ? p[id] : v;
+  syncUI();
+}
+
+$('toggle').onclick = () => $('panel').classList.toggle('hidden');
+$('fullscreen').onclick = () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen();
+};
+$('randomize').onclick = () => {
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  if (state.scene === 'prism') {
+    state.palette = pick(prismMeta.schemes);
+    state.look = pick(prismMeta.shapes);
+    $('palette').value = state.palette;
+    $('look').value = state.look;
+    sendToPrism({ type: 'params', values: { scheme: state.palette, shape: state.look, reroll: true } });
+    return;
+  }
+  state.look = pick(LOOKS); state.palette = pick(Object.keys(PALETTES));
+  $('look').value = state.look; $('palette').value = state.palette;
+  for (const [id, , min, max] of PARAMS) vals[id] = min + Math.random() * (max - min);
+  syncUI();
+};
+$('save').onclick = () => {
+  const data = { state, vals: Object.fromEntries(PARAMS.map(([id]) => [id, vals[id]])) };
+  localStorage.setItem('av_preset', JSON.stringify(data));
+  $('status').textContent = 'Preset guardado en el navegador.';
+};
+$('load').onclick = () => {
+  const raw = localStorage.getItem('av_preset');
+  if (!raw) { $('status').textContent = 'No hay preset guardado.'; return; }
+  const d = JSON.parse(raw);
+  Object.assign(state, d.state);
+  $('scene').value = state.scene;
+  refreshSceneOptions();
+  for (const [id] of PARAMS) if (id in d.vals) vals[id] = d.vals[id];
+  syncUI();
+  if (state.scene === 'prism') pushPrismParams({ scheme: state.palette, shape: state.look });
+};
+
+// ---------- Audio y canciones guardadas ----------
+let audioCtx, analyser, freqData, source, micStream, audioEl;
+let micActive = false;
+
+function ensureCtx() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.72;
+    freqData = new Uint8Array(analyser.frequencyBinCount);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function attachAudioUrl(url, label, autoPlay = false) {
+  ensureCtx();
+  micActive = false;
+  $('mic').classList.remove('on');
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  if (audioEl) audioEl.pause();
+  audioEl = new Audio(url);
+  audioEl.crossOrigin = 'anonymous';
+  audioEl.loop = true;
+  if (source) { try { source.disconnect(); } catch {} }
+  source = audioCtx.createMediaElementSource(audioEl);
+  source.connect(analyser);
+  analyser.connect(audioCtx.destination);
+  if (autoPlay) {
+    paused = false; $('pause').classList.remove('on'); $('pause').textContent = 'pausa';
+    audioEl.play().catch(() => {});
+    $('status').textContent = 'Reproduciendo: ' + label;
+  } else {
+    $('status').textContent = 'Cargado: ' + label + '. Pulsa play.';
+  }
+}
+
+function refreshSavedSongs(selectName) {
+  fetch('/canciones')
+    .then(r => r.ok ? r.json() : [])
+    .then(list => {
+      const sel = $('savedSongs');
+      sel.innerHTML = '<option value="">— canciones guardadas (' + list.length + ') —</option>';
+      for (const name of list) {
+        const o = document.createElement('option');
+        o.value = name; o.textContent = name;
+        sel.appendChild(o);
+      }
+      if (selectName && list.includes(selectName)) sel.value = selectName;
+    })
+    .catch(() => {});
+}
+refreshSavedSongs();
+
+$('savedSongs').onchange = (e) => {
+  const name = e.target.value;
+  if (!name) return;
+  attachAudioUrl('/canciones/' + encodeURIComponent(name), name, true);
+};
+
+$('file').onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  attachAudioUrl(URL.createObjectURL(f), f.name, false);
+  fetch('/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f })
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(d => {
+      $('status').textContent = 'Guardada en canciones/' + d.saved + '. Pulsa play.';
+      refreshSavedSongs(d.saved);
+    })
+    .catch(() => {});
+};
+
+// ---------- Pausa / Play / Stop / Mic ----------
+let paused = false;
+function setPaused(p) {
+  paused = p;
+  $('pause').classList.toggle('on', p);
+  $('pause').textContent = p ? 'reanudar' : 'pausa';
+  if (audioEl) p ? audioEl.pause() : audioEl.play().catch(() => {});
+  $('status').textContent = p ? 'En pausa.' : 'Reproduciendo.';
+  if (state.scene === 'prism') {
+    sendToPrism({ type: 'audio', bands: { ...bands }, playingAudio: !p, paused: p, mode: state.mode });
+  }
+}
+$('play').onclick = () => {
+  if (!audioEl) { $('status').textContent = 'Primero carga o elige una canción.'; return; }
+  ensureCtx();
+  paused = false; $('pause').classList.remove('on'); $('pause').textContent = 'pausa';
+  audioEl.play().catch(() => {});
+  $('status').textContent = 'Reproduciendo.';
+};
+$('pause').onclick = () => setPaused(!paused);
+$('stop').onclick = () => {
+  if (audioEl) { audioEl.pause(); audioEl.currentTime = 0; }
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  micActive = false; $('mic').classList.remove('on');
+  paused = false; $('pause').classList.remove('on'); $('pause').textContent = 'pausa';
+  $('status').textContent = 'Detenido.';
+};
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !['SELECT','INPUT','BUTTON'].includes(document.activeElement.tagName)) {
+    e.preventDefault();
+    if (audioEl || micActive || paused) setPaused(!paused);
+  }
+});
+$('mic').onclick = async () => {
+  ensureCtx();
+  try {
+    if (audioEl) audioEl.pause();
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (source) { try { source.disconnect(); } catch {} }
+    source = audioCtx.createMediaStreamSource(micStream);
+    source.connect(analyser);
+    micActive = true;
+    paused = false; $('pause').classList.remove('on'); $('pause').textContent = 'pausa';
+    $('mic').classList.add('on');
+    $('status').textContent = 'Micrófono activo.';
+  } catch (err) { $('status').textContent = 'No se pudo abrir el micrófono: ' + err.message; }
+};
+
+// ---------- WebGL (escenas secundarias: plasma, orbs, tunnel, waves) ----------
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: false });
+
+const VS = `#version 300 es
+in vec2 p; out vec2 uv;
+void main(){ uv = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
+
+const FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform vec2 res; uniform float t;
+uniform float bass, mid, treb, level;
+uniform int sceneId, lookId, palId;
+uniform float speed, turb, smoke, orb, contrast, general, react, chaos, heat, brightness;
+uniform sampler2D prev;
+uniform float trails, decay;
+uniform vec3 pal0, pal1, pal2;
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p){
+  vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y);
+}
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<5;i++){ v+=a*noise(p); p*=2.; a*=.5; } return v; }
+vec3 palette(float x){
+  x = clamp(x,0.,1.);
+  return x<.5 ? mix(pal0,pal1,x*2.) : mix(pal1,pal2,(x-.5)*2.);
+}
+
+vec3 scene(vec2 q, float tt){
+  float r = length(q);
+  float a = atan(q.y,q.x);
+  float energy = (bass*1.4 + mid*0.9 + treb*0.5) * react * general;
+  vec3 col = vec3(0.);
+  if (sceneId == 0) {
+    float n = fbm(q*(2.+orb*3.) + vec2(tt*speed*.3, -tt*speed*.2) + turb*fbm(q*3.+tt*.2));
+    col = palette(n + energy*.4);
+  } else if (sceneId == 1) {
+    float v=0.;
+    for(int i=0;i<6;i++){
+      float fi=float(i);
+      vec2 c = vec2(sin(tt*speed*(.3+fi*.1)+fi), cos(tt*speed*(.27+fi*.13)+fi*2.))*.6;
+      float rad = orb*(.25+.5*energy*(.3+fi*.1));
+      v += rad/ (length(q-c)+.001);
+    }
+    col = palette(v*.15) * (1.+energy);
+  } else if (sceneId == 2) {
+    float d = 1./(r+.05);
+    float ang = a/3.14159*4. + tt*speed;
+    float pat = sin(ang*4.+d*3.-tt*speed*2.)*.5+.5;
+    col = palette(pat*.7 + fract(d*.2 - tt*.1)*.3) * (r*2.);
+    col *= 1. + energy*.5*sin(d*8.);
+  } else {
+    float y = q.y + sin(q.x*3.+tt*speed)*.2*turb + bass*.3*react;
+    float band = smoothstep(.04,0.,abs(y));
+    col = palette(.5+.5*sin(q.x*4.+tt)) * band + palette(fract(y)) * .1;
+  }
+  return col;
+}
+
+vec3 applyLook(vec3 c, vec2 q){
+  if (lookId == 1) { c += pow(c, vec3(2.))*.6; }
+  else if (lookId == 2) { c += (hash(q*res + t)-.5)*.08; }
+  else if (lookId == 3) { c = vec3(c.r*.8, c.g*.4+c.b*.4, c.b*1.2); c *= 1.4; }
+  return c;
+}
+
+void main(){
+  vec2 q = (uv*res - .5*res)/min(res.x,res.y);
+  q += chaos*0.05*vec2(hash(q+t), hash(q-t));
+  q += smoke*0.05*vec2(fbm(q*2.+t*.2), fbm(q*2.-t*.2)-.5);
+  float h = 1. + heat*bass;
+  vec3 c = scene(q, t) * contrast * brightness * h;
+  c = applyLook(c, q);
+  vec3 old = texture(prev, uv).rgb * decay;
+  c = max(c, old * trails);
+  o = vec4(c, 1.);
+}`;
+
+let prog, blitProg, U = {}, A, B, W = 0, H = 0;
+if (gl) {
+  function compile(type, src){
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  prog = gl.createProgram();
+  gl.bindAttribLocation(prog, 0, 'p');
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  const BLIT_FS = `#version 300 es
+  precision highp float;
+  in vec2 uv; out vec4 o; uniform sampler2D src;
+  void main(){ o = texture(src, uv); }`;
+  blitProg = gl.createProgram();
+  gl.bindAttribLocation(blitProg, 0, 'p');
+  gl.attachShader(blitProg, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(blitProg, compile(gl.FRAGMENT_SHADER, BLIT_FS));
+  gl.linkProgram(blitProg);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  for (const n of ['res','t','bass','mid','treb','level','sceneId','lookId','palId','speed','turb','smoke','orb','contrast','general','react','chaos','heat','brightness','prev','trails','decay','pal0','pal1','pal2'])
+    U[n] = gl.getUniformLocation(prog, n);
+
+  function makeTarget(w, h){
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { tex, fb };
+  }
+  function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.round(innerWidth * dpr));
+    H = Math.max(1, Math.round(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+    A = makeTarget(W, H); B = makeTarget(W, H);
+  }
+  addEventListener('resize', resize); resize();
+}
+
+const SHADER_SCENES = { plasma: 0, orbs: 1, tunnel: 2, waves: 3 };
+const LOOK_ID = Object.fromEntries(LOOKS.map((s,i)=>[s,i]));
+const PAL_ID = Object.fromEntries(Object.keys(PALETTES).map((s,i)=>[s,i]));
+
+function setPalette(){
+  const p = PALETTES[state.palette] || PALETTES.aurora;
+  gl.uniform3fv(U.pal0, p[0]); gl.uniform3fv(U.pal1, p[1]); gl.uniform3fv(U.pal2, p[2]);
+}
+
+// ---------- Análisis de audio con detección de golpe (kick) ----------
+const bands = { bass: 0, mid: 0, treb: 0, level: 0, kick: 0 };
+let bassAvg = 0;
+function readAudio(){
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freqData);
+  const n = freqData.length;
+  const avg = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += freqData[i]; return s / Math.max(1, b - a) / 255; };
+  const g = vals.inputGain;
+  const target = {
+    bass: Math.min(1, avg(1, 14) * g),
+    mid:  Math.min(1, avg(14, 130) * g),
+    treb: Math.min(1, avg(130, Math.min(n, 512)) * g),
+  };
+  target.level = (target.bass * 0.45 + target.mid * 0.35 + target.treb * 0.2);
+  // Transiente de graves = kick
+  const rise = Math.max(0, target.bass - bassAvg * 1.15);
+  bassAvg += (target.bass - bassAvg) * 0.08;
+  bands.kick = Math.min(1, rise * 3.5);
+  for (const k of ['bass','mid','treb','level']) bands[k] += (target[k] - bands[k]) * 0.35;
+}
+
+const mBass = $('mBass'), mMid = $('mMid'), mTreb = $('mTreb');
+let clock = 0, lastNow = null;
+
+function frameLoop(now){
+  requestAnimationFrame(frameLoop);
+  const dt = lastNow === null ? 0 : Math.min(0.1, (now - lastNow) / 1000);
+  lastNow = now;
+
+  const isPlayingAudio = micActive || (audioEl && !audioEl.paused && !audioEl.ended);
+  if (isPlayingAudio && !paused) {
+    readAudio();
+  } else {
+    for (const k of ['bass','mid','treb','level','kick']) bands[k] *= 0.85;
+  }
+
+  mBass.style.width = Math.round(bands.bass * 100) + '%';
+  mMid.style.width  = Math.round(bands.mid * 100) + '%';
+  mTreb.style.width = Math.round(bands.treb * 100) + '%';
+
+  const isPrism = state.scene === 'prism';
+  canvas.style.display = isPrism ? 'none' : 'block';
+  prismFrame.style.display = isPrism ? 'block' : 'none';
+
+  if (isPrism) {
+    sendToPrism({
+      type: 'audio',
+      bands: { ...bands },
+      playingAudio: Boolean(isPlayingAudio),
+      paused,
+      mode: state.mode,
+    });
+    return;
+  }
+
+  if (paused || !gl) return;
+  clock += dt;
+  const mode = state.mode;
+  const tt = clock;
+  let b = bands;
+  if (mode === 'auto') b = { bass: 0.5+0.5*Math.sin(tt*1.3), mid: 0.5+0.5*Math.sin(tt*0.9+1), treb: 0.5+0.5*Math.sin(tt*2.1+2), level: 0.5 };
+  if (mode === 'mixed') {
+    const a = 0.5+0.5*Math.sin(tt*0.7);
+    b = { bass: bands.bass*(1-a*0.5)+a*0.3, mid: bands.mid, treb: bands.treb, level: bands.level };
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(prog);
+  gl.uniform2f(U.res, W, H);
+  gl.uniform1f(U.t, tt);
+  gl.uniform1f(U.bass, b.bass); gl.uniform1f(U.mid, b.mid);
+  gl.uniform1f(U.treb, b.treb); gl.uniform1f(U.level, b.level);
+  gl.uniform1i(U.sceneId, SHADER_SCENES[state.scene] ?? 0);
+  gl.uniform1i(U.lookId, LOOK_ID[state.look] ?? 0);
+  gl.uniform1i(U.palId, PAL_ID[state.palette] ?? 0);
+  for (const k of ['speed','turb','smoke','orb','contrast','general','react','chaos','heat','brightness','trails','decay'])
+    gl.uniform1f(U[k], k === 'turb' ? vals.turbulence : vals[k]);
+  setPalette();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, A.tex);
+  gl.uniform1i(U.prev, 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(blitProg);
+  gl.bindTexture(gl.TEXTURE_2D, B.tex);
+  gl.uniform1i(gl.getUniformLocation(blitProg, 'src'), 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  [A, B] = [B, A];
+}
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>

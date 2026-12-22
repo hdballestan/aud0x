@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "tweakpane": "^4.0.5",
+    "wtc-gl": "^2.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
