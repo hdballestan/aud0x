@@ -648,7 +648,7 @@ function readAudio(){
 }
 
 const mBass = $('mBass'), mMid = $('mMid'), mTreb = $('mTreb');
-let clock = 0, lastNow = null;
+let clock = 0, flow = 0, lastNow = null;
 
 function frameLoop(now){
   requestAnimationFrame(frameLoop);
@@ -692,11 +692,13 @@ function frameLoop(now){
     b = { bass: bands.bass*(1-a*0.5)+a*0.3, mid: bands.mid, treb: bands.treb, level: bands.level };
   }
 
+  flow += dt * (Math.max(0, b.level - .15) * 1.5 + (b.kick || 0) * 3);
+
   gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb);
   gl.viewport(0, 0, W, H);
   gl.useProgram(prog);
   gl.uniform2f(U.res, W, H);
-  gl.uniform1f(U.t, tt);
+  gl.uniform1f(U.t, state.scene === 'no diabólico' ? flow : tt);
   gl.uniform1f(U.bass, b.bass); gl.uniform1f(U.mid, b.mid);
   gl.uniform1f(U.treb, b.treb); gl.uniform1f(U.level, b.level);
   gl.uniform1i(U.sceneId, SHADER_SCENES[state.scene] ?? 0);
